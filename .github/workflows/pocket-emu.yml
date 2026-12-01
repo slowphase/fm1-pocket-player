@@ -92,7 +92,7 @@ jobs:
       - uses: actions/checkout@v7
       - name: Linux libraries for fm1-live
         if: runner.os == 'Linux'
-        run: sudo apt-get install -y -qq libasound2-dev libx11-dev libxkbcommon-dev libxcursor-dev libxrandr-dev libxi-dev
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq libasound2-dev libx11-dev libxkbcommon-dev libxcursor-dev libxrandr-dev libxi-dev
       - name: Both commits' native players
         run: |
           for which in baseline:${{ needs.commits.outputs.baseline }} candidate:${{ needs.commits.outputs.candidate }}; do
