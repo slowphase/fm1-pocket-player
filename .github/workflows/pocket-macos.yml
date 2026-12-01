@@ -2,8 +2,9 @@
 #
 # These two jobs used to be part of Pocket sync. They need one of GitHub's Apple silicon Mac machines, and when GitHub
 # has none free the job is cancelled before it starts, which turned the whole nightly run red although nothing was
-# wrong. On their own here, a night without a Mac shows as a cancelled run of this workflow (no email with GitHub's
-# "failed workflows only" notifications), while a check that runs and fails still fails, and still emails.
+# wrong. Here both jobs may fail without failing the run (continue-on-error), and the `result` job then decides:
+# a check that started and did not finish fails the run (and emails, as before); a check that never got a Mac is a
+# warning. So a night without a Mac is never a red run.
 #
 # - native-macos: a representative set of published builds in the Mac app's native engine on macOS
 #   (native-macos.json in pocket-current, used by the next night's catalogue).
@@ -29,6 +30,7 @@ concurrency:
 
 jobs:
   native-macos:
+    continue-on-error: true   # a missing Mac must not fail the run; the result job judges real failures
     if: github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && vars.POCKET_SCHEDULE_PAUSED != 'true')
     runs-on: macos-15
     timeout-minutes: 30
@@ -36,7 +38,12 @@ jobs:
       contents: write     # native-macos.json in the pocket-current release
     env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    outputs:
+      started: ${{ steps.started.outputs.started }}
+      finished: ${{ steps.finished.outputs.finished }}
     steps:
+      - id: started
+        run: echo "started=true" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
         with:
@@ -65,8 +72,11 @@ jobs:
         run: |
           node pocket/compat.mjs --macos --data rep --ledger rep/compat.json --native native-engine/Tests/ctest/native_smoke --out native-macos.json | tee -a "$GITHUB_STEP_SUMMARY"
           gh release upload pocket-current native-macos.json --clobber
+      - id: finished
+        run: echo "finished=true" >> "$GITHUB_OUTPUT"
 
   emu-macos:
+    continue-on-error: true   # a missing Mac must not fail the run; the result job judges real failures
     if: github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && vars.POCKET_SCHEDULE_PAUSED != 'true')
     runs-on: macos-15
     timeout-minutes: 120
@@ -74,7 +84,12 @@ jobs:
       contents: write     # emu-compat.json in pocket-packages
     env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    outputs:
+      started: ${{ steps.started.outputs.started }}
+      finished: ${{ steps.finished.outputs.finished }}
     steps:
+      - id: started
+        run: echo "started=true" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@v7
       - name: What needs measuring
         id: todo
@@ -97,3 +112,27 @@ jobs:
           gh release download pocket-packages -p emu-compat.json -D state --clobber
           python3 pocket/emu/ledger.py merge --ledger state/emu-compat.json --packages state/packages.json --machine mac --native mac.json
           gh release upload pocket-packages state/emu-compat.json --clobber
+      - id: finished
+        run: echo "finished=true" >> "$GITHUB_OUTPUT"
+
+  # Red only for a real failure: a check that started on a Mac and did not finish. A check that never got a Mac (GitHub
+  # cancels it after waiting) is a warning; the next run catches up.
+  result:
+    needs: [native-macos, emu-macos]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Judge the macOS checks
+        env:
+          NATIVE: "${{ needs.native-macos.outputs.started }}/${{ needs.native-macos.outputs.finished }}/${{ needs.native-macos.result }}"
+          EMU: "${{ needs.emu-macos.outputs.started }}/${{ needs.emu-macos.outputs.finished }}/${{ needs.emu-macos.result }}"
+        run: |
+          bad=0
+          for pair in "native-macos=$NATIVE" "emu-macos=$EMU"; do
+            name=${pair%%=*}; IFS=/ read -r started finished result <<< "${pair#*=}"
+            if [ "$result" = skipped ]; then echo "$name: not due this time"
+            elif [ "$started" = true ] && [ "$finished" = true ]; then echo "$name: passed"
+            elif [ "$started" = true ]; then echo "::error::$name started on a Mac but did not finish: a real failure (see its log)"; bad=1
+            else echo "::warning::$name never got a Mac from GitHub (no runner free); the next run catches up"; fi
+          done
+          exit $bad
