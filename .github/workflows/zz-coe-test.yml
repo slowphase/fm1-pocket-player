@@ -1,0 +1,38 @@
+name: zz continue-on-error test
+on:
+  push:
+    branches: [tidy-macos-test]
+jobs:
+  timesout:
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    timeout-minutes: 1
+    outputs:
+      ran: ${{ steps.start.outputs.ran }}
+      ok: ${{ steps.end.outputs.ok }}
+    steps:
+      - id: start
+        run: echo "ran=true" >> "$GITHUB_OUTPUT"
+      - run: sleep 120
+      - id: end
+        run: echo "ok=true" >> "$GITHUB_OUTPUT"
+  fails:
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    outputs:
+      ran: ${{ steps.start.outputs.ran }}
+      ok: ${{ steps.end.outputs.ok }}
+    steps:
+      - id: start
+        run: echo "ran=true" >> "$GITHUB_OUTPUT"
+      - run: exit 1
+      - id: end
+        run: echo "ok=true" >> "$GITHUB_OUTPUT"
+  summary:
+    needs: [timesout, fails]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          echo "timesout result=${{ needs.timesout.result }} ran=${{ needs.timesout.outputs.ran }} ok=${{ needs.timesout.outputs.ok }}"
+          echo "fails result=${{ needs.fails.result }} ran=${{ needs.fails.outputs.ran }} ok=${{ needs.fails.outputs.ok }}"
