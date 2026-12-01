@@ -62,6 +62,8 @@ jobs:
           pocket/emu/build-web.sh upstream _site
       - name: Screens for firmware without a picture (as the nightly's emu job takes them)
         run: |
+          # refresh the package list first: the runner image's copy goes stale and its links 404
+          sudo apt-get update -qq
           sudo apt-get install -y -qq libasound2-dev libx11-dev libxkbcommon-dev libxcursor-dev libxrandr-dev libxi-dev
           (cd upstream && cargo build --release -q -p fm1-live)
           ids=$(python3 -c "

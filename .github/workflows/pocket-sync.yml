@@ -393,6 +393,8 @@ jobs:
       - name: Measure on Linux (upstream's native player)
         if: steps.todo.outputs.linux != ''
         run: |
+          # refresh the package list first: the runner image's copy goes stale and its links 404
+          sudo apt-get update -qq
           sudo apt-get install -y -qq libasound2-dev libx11-dev libxkbcommon-dev libxcursor-dev libxrandr-dev libxi-dev
           (cd upstream && cargo build --release -q -p fm1-live)
           python3 pocket/emu/bench.py --live upstream/target/release/fm1-live --pkgs pkgs --out linux.json --shots shots ${{ steps.todo.outputs.linux }}
