@@ -330,6 +330,20 @@ jobs:
         # Compares The Firmware Hub with the browser builds; never downloads a .fwsc or builds anything.
         run: node pocket/radar.mjs
 
+  # Starts the macOS checks (pocket-macos.yml) once the sync and emulator jobs have succeeded on main. Started with
+  # this run's own token, so that workflow's runs email nobody: a night when GitHub has no Mac free stays silent
+  # (real failures there open an issue instead).
+  macos:
+    needs: [sync, emu]
+    if: needs.sync.result == 'success' && needs.emu.result == 'success' && github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && vars.POCKET_SCHEDULE_PAUSED != 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - run: gh workflow run pocket-macos.yml --repo "$GITHUB_REPOSITORY" --ref main
+
   # The emulator engine's packages and measurements, for the next night's catalogue. Never blocks publishing.
   emu:
     needs: sync

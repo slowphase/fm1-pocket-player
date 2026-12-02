@@ -1,24 +1,22 @@
-# FM-1 Pocket Player: the macOS checks, after each Pocket sync.
+# FM-1 Pocket Player: the macOS checks, after each nightly Pocket sync.
 #
-# These two jobs used to be part of Pocket sync. They need one of GitHub's Apple silicon Mac machines, and when GitHub
-# has none free the job is cancelled before it starts, which turned the whole nightly run red although nothing was
-# wrong. Here both jobs may fail without failing the run (continue-on-error), and the `result` job then decides:
-# a check that started and did not finish fails the run (and emails, as before); a check that never got a Mac is a
-# warning. So a night without a Mac is never a red run.
-#
+# Two jobs that need one of GitHub's Apple silicon Macs:
 # - native-macos: a representative set of published builds in the Mac app's native engine on macOS
 #   (native-macos.json in pocket-current, used by the next night's catalogue).
 # - emu-macos: new original packages measured in fm1-emu on macOS (emu-compat.json in pocket-packages).
-# Both read only what the sync left in the rolling releases, so they run once the sync has finished, and only when it
-# succeeded. Missing a night is harmless: the next run catches up.
+# Both read only what the sync left in the rolling releases. Missing a night is harmless: the next run catches up.
+#
+# GitHub is often short of these Macs, and a job it never starts marks the run failed whatever the workflow says. So:
+# - Pocket sync starts this workflow itself at the end of a successful run (gh workflow run, with its own token). Runs
+#   started that way email nobody, so a night without a Mac is silent: a red run in the Actions tab, with a warning
+#   from the result job saying no Mac was free.
+# - A real failure (a check that started on a Mac and did not finish) opens or updates a GitHub issue, which does
+#   notify you.
+# - Started by hand from the Actions tab, a failed run emails you as usual.
 name: Pocket macOS checks
 
 on:
-  workflow_run:
-    workflows: ["Pocket sync"]
-    types: [completed]
-    branches: [main]
-  workflow_dispatch:
+  workflow_dispatch:   # by Pocket sync after a successful run on main, or by hand
 
 permissions:
   contents: read
@@ -31,7 +29,6 @@ concurrency:
 jobs:
   native-macos:
     continue-on-error: true   # a missing Mac must not fail the run; the result job judges real failures
-    if: github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && vars.POCKET_SCHEDULE_PAUSED != 'true')
     runs-on: macos-15
     timeout-minutes: 30
     permissions:
@@ -77,7 +74,6 @@ jobs:
 
   emu-macos:
     continue-on-error: true   # a missing Mac must not fail the run; the result job judges real failures
-    if: github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && vars.POCKET_SCHEDULE_PAUSED != 'true')
     runs-on: macos-15
     timeout-minutes: 120
     permissions:
@@ -121,6 +117,11 @@ jobs:
     needs: [native-macos, emu-macos]
     if: always()
     runs-on: ubuntu-latest
+    permissions:
+      issues: write      # a real failure opens (or updates) an issue, so it is never missed
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
     steps:
       - name: Judge the macOS checks
         env:
@@ -133,6 +134,10 @@ jobs:
             if [ "$result" = skipped ]; then echo "$name: not due this time"
             elif [ "$started" = true ] && [ "$finished" = true ]; then echo "$name: passed"
             elif [ "$started" = true ]; then echo "::error::$name started on a Mac but did not finish: a real failure (see its log)"; bad=1
+              title="macOS check failed: $name"
+              n=$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "in:title \"$title\"" --json number,title -q ".[] | select(.title == \"$title\") | .number" | head -1)
+              if [ -n "$n" ]; then gh issue comment "$n" --repo "$GITHUB_REPOSITORY" --body "Failed again: $RUN"
+              else gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --body "The $name check started on GitHub's Mac and did not finish, which is a real failure rather than GitHub having no Mac free. Run: $RUN. Close this issue once it passes again."; fi
             else echo "::warning::$name never got a Mac from GitHub (no runner free); the next run catches up"; fi
           done
           exit $bad
